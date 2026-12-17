@@ -7,11 +7,13 @@
 #   final           nginx + node services under one supervisor, one port
 #
 # The pins below are mirrored in .excalidraw-version / .excalidraw-room-digest /
-# .excalidraw-mcp so .github/workflows/excalidraw_update.yml can bump them all in
-# a single commit, and .github/workflows/build.yml fails if they drift apart.
+# .excalidraw-image-digest / .excalidraw-mcp so .github/workflows/excalidraw_update.yml
+# can bump them all in a single commit, and .github/workflows/build.yml fails if
+# they drift apart.
 # ============================================================================
 
-ARG NODE_IMAGE=node:22-alpine
+ARG NODE_IMAGE=node:26-alpine
+ARG EXCALIDRAW_DIGEST=sha256:f7ee194addd607bf831d2af0f0a34463dd4225e426cf35199ef0b12a803398e9
 ARG EXCALIDRAW_ROOM_DIGEST=sha256:2fe999f9be4379e3ee282fc45d75d84a691a6383dde33544514cc395287c7a70
 ARG MCP_VERSION=v0.3.2
 ARG MCP_VERSION_SHA256=2b494012b5fee5937f9f7b86f04a76cc4a91ec843ee3339b93e4e15e415274ff
@@ -65,7 +67,7 @@ RUN node /tmp/mirror-mcp-ui.mjs --app /mcp/dist/mcp-app.html --out /mcp-ui --mod
 # forbidden host survives or the Library wiring disappears, ui-labels.mjs fails
 # it if an upstream wording/key it rewrites is gone.
 # ---------------------------------------------------------------------------
-FROM excalidraw/excalidraw:latest AS excalidraw-dist
+FROM excalidraw/excalidraw@${EXCALIDRAW_DIGEST} AS excalidraw-dist
 
 FROM ${NODE_IMAGE} AS frontend
 COPY --from=excalidraw-dist /usr/share/nginx/html /html
@@ -73,7 +75,7 @@ COPY selfhost/scrub.mjs selfhost/ui-labels.mjs /
 RUN node /scrub.mjs /html \
  && node /ui-labels.mjs /html
 
-FROM excalidraw/excalidraw:latest
+FROM excalidraw/excalidraw@${EXCALIDRAW_DIGEST}
 
 
 ARG VERSION=dev
@@ -81,6 +83,7 @@ ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 ARG MCP_VERSION=v0.3.2
 ARG EXCALIDRAW_ROOM_DIGEST=sha256:2fe999f9be4379e3ee282fc45d75d84a691a6383dde33544514cc395287c7a70
+ARG EXCALIDRAW_DIGEST
 ARG MCP_UI_MODE=mirror
 
 LABEL org.opencontainers.image.title="Fitdraw" \
@@ -90,7 +93,7 @@ LABEL org.opencontainers.image.title="Fitdraw" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
-      org.opencontainers.image.base.name="docker.io/excalidraw/excalidraw:latest" \
+      org.opencontainers.image.base.name="docker.io/excalidraw/excalidraw@${EXCALIDRAW_DIGEST}" \
       fitdraw.mcp.version="${MCP_VERSION}" \
       fitdraw.mcp.ui.mode="${MCP_UI_MODE}" \
       fitdraw.room.digest="${EXCALIDRAW_ROOM_DIGEST}"
@@ -497,8 +500,12 @@ RUN for html in $(find /usr/share/nginx/html -maxdepth 1 -name '*.html' -type f 
 #    reintroduces a host fails the build instead of leaking traffic.
 # ---------------------------------------------------------------------------
 RUN set -eu; \
-    hits="$(grep -rhoE 'https?://([a-z0-9-]+\.)*excalidraw\.com' /usr/share/nginx/html \
-      --include='*.js' --include='*.html' --include='*.css' --include='*.json' --include='*.webmanifest' \
+    # fitdraw.css/js are our own local patch assets: their selectors may contain
+    # excalidraw.com strings without ever issuing a network request.
+    hits="$(find /usr/share/nginx/html -type f \
+      ! -name 'fitdraw.css' ! -name 'fitdraw.js' \
+      \( -name '*.js' -o -name '*.html' -o -name '*.css' -o -name '*.json' -o -name '*.webmanifest' \) \
+      -exec grep -hoE 'https?://([a-z0-9-]+\.)*excalidraw\.com' {} \; 2>/dev/null \
       | grep -v 'libraries\.excalidraw\.com' | sort -u || true)"; \
     if [ -n "${hits}" ]; then \
       echo "ERROR: forbidden Excalidraw hosts are still present:"; \

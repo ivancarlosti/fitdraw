@@ -263,18 +263,19 @@ jobs:
           MCP_VERSION=$(sed -n 's/^version=//p' .excalidraw-mcp)
           MCP_SHA=$(sed -n 's/^sha256=//p' .excalidraw-mcp)
           ROOM_DIGEST=$(tr -d '[:space:]' < .excalidraw-room-digest)
+          EXCALIDRAW_DIGEST=$(tr -d '[:space:]' < .excalidraw-image-digest)
 
-          for value in "$MCP_VERSION" "$MCP_SHA" "$ROOM_DIGEST"; do
+          for value in "$MCP_VERSION" "$MCP_SHA" "$ROOM_DIGEST" "$EXCALIDRAW_DIGEST"; do
             if [ -z "$value" ]; then
-              echo "::error::A pin file is empty (.excalidraw-mcp / .excalidraw-room-digest)"
+              echo "::error::A pin file is empty (.excalidraw-mcp / .excalidraw-room-digest / .excalidraw-image-digest)"
               exit 1
             fi
           done
 
           # Every ARG default must agree with the pin files; the update workflow
           # rewrites both together, so a mismatch means a half-applied bump.
-          MISMATCH=$(grep -E '^ARG (MCP_VERSION|MCP_VERSION_SHA256|EXCALIDRAW_ROOM_DIGEST)=' Dockerfile \
-            | grep -vE "=${MCP_VERSION}$|=${MCP_SHA}$|=${ROOM_DIGEST}$" || true)
+          MISMATCH=$(grep -E '^ARG (MCP_VERSION|MCP_VERSION_SHA256|EXCALIDRAW_ROOM_DIGEST|EXCALIDRAW_DIGEST)=' Dockerfile \
+            | grep -vE "=${MCP_VERSION}$|=${MCP_SHA}$|=${ROOM_DIGEST}$|=${EXCALIDRAW_DIGEST}$" || true)
           if [ -n "$MISMATCH" ]; then
             echo "::error::Dockerfile pins disagree with .excalidraw-* files:"
             echo "$MISMATCH"
@@ -285,8 +286,9 @@ jobs:
             echo "mcp_version=$MCP_VERSION"
             echo "mcp_sha=$MCP_SHA"
             echo "room_digest=$ROOM_DIGEST"
+            echo "excalidraw_digest=$EXCALIDRAW_DIGEST"
           } >> "$GITHUB_OUTPUT"
-          echo "Pins: mcp=${MCP_VERSION} room=${ROOM_DIGEST}"
+          echo "Pins: mcp=${MCP_VERSION} room=${ROOM_DIGEST} excalidraw=${EXCALIDRAW_DIGEST}"
 
       - name: 🐳 Build and Push Docker image
         if: steps.dockerfile_check.outputs.exists == 'true'
@@ -309,6 +311,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             COMMIT=${{ steps.version.outputs.commit }}
+            EXCALIDRAW_DIGEST=${{ steps.pins.outputs.excalidraw_digest }}
             EXCALIDRAW_ROOM_DIGEST=${{ steps.pins.outputs.room_digest }}
             MCP_VERSION=${{ steps.pins.outputs.mcp_version }}
             MCP_VERSION_SHA256=${{ steps.pins.outputs.mcp_sha }}

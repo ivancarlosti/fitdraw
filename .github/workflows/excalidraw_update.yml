@@ -2,8 +2,9 @@ name: Update Excalidraw Version
 
 # Keeps the three upstream pins Fitdraw consumes in sync, in a single commit:
 #
-#   .excalidraw-version       excalidraw/excalidraw release tag (frontend image)
+#   .excalidraw-version       excalidraw/excalidraw release tag
 #   .excalidraw-room-digest   excalidraw/excalidraw-room manifest digest
+#   .excalidraw-image-digest  excalidraw/excalidraw frontend image digest
 #   .excalidraw-mcp           excalidraw/excalidraw-mcp tag + release asset sha256
 #
 # The Dockerfile ARG defaults are rewritten from the same values, so local builds
@@ -41,7 +42,7 @@ jobs:
           fi
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
 
-      - name: Fetch latest room digest and MCP pin
+      - name: Fetch latest image digests and MCP pin
         id: services
         run: |
           set -euo pipefail
@@ -51,6 +52,14 @@ jobs:
             | jq -r '.digest // empty')
           if ! printf '%s' "$ROOM_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
             echo "::error::Unexpected room digest: '$ROOM_DIGEST'"
+            exit 1
+          fi
+
+          EXCALIDRAW_DIGEST=$(curl -fsSL --retry 3 \
+            https://hub.docker.com/v2/repositories/excalidraw/excalidraw/tags/latest \
+            | jq -r '.digest // empty')
+          if ! printf '%s' "$EXCALIDRAW_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::Unexpected Excalidraw image digest: '$EXCALIDRAW_DIGEST'"
             exit 1
           fi
 
@@ -70,6 +79,7 @@ jobs:
 
           {
             echo "room_digest=$ROOM_DIGEST"
+            echo "excalidraw_digest=$EXCALIDRAW_DIGEST"
             echo "mcp_tag=$MCP_TAG"
             echo "mcp_sha=$MCP_SHA"
           } >> "$GITHUB_OUTPUT"
@@ -80,6 +90,7 @@ jobs:
         env:
           FRONTEND: ${{ steps.excalidraw.outputs.latest }}
           ROOM_DIGEST: ${{ steps.services.outputs.room_digest }}
+          EXCALIDRAW_DIGEST: ${{ steps.services.outputs.excalidraw_digest }}
           MCP_TAG: ${{ steps.services.outputs.mcp_tag }}
           MCP_SHA: ${{ steps.services.outputs.mcp_sha }}
         run: |
@@ -97,6 +108,13 @@ jobs:
             echo "$ROOM_DIGEST" > .excalidraw-room-digest
             sed -i "s|^ARG EXCALIDRAW_ROOM_DIGEST=.*|ARG EXCALIDRAW_ROOM_DIGEST=${ROOM_DIGEST}|" Dockerfile
             CHANGED+=("room")
+          fi
+
+          CURRENT_EXCALIDRAW_DIGEST=$(cat .excalidraw-image-digest 2>/dev/null || echo none)
+          if [ "$EXCALIDRAW_DIGEST" != "$CURRENT_EXCALIDRAW_DIGEST" ]; then
+            echo "$EXCALIDRAW_DIGEST" > .excalidraw-image-digest
+            sed -i "s|^ARG EXCALIDRAW_DIGEST=.*|ARG EXCALIDRAW_DIGEST=${EXCALIDRAW_DIGEST}|" Dockerfile
+            CHANGED+=("excalidraw-image")
           fi
 
           CURRENT_MCP_TAG=$(grep -E '^version=' .excalidraw-mcp 2>/dev/null | cut -d= -f2 || true)
@@ -130,7 +148,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .excalidraw-version .excalidraw-room-digest .excalidraw-mcp Dockerfile
+          git add .excalidraw-version .excalidraw-room-digest .excalidraw-image-digest .excalidraw-mcp Dockerfile
           SUMMARY=$(paste -sd '; ' /tmp/pin-summary.txt)
           # Conventional type: semantic-release turns fix: into a patch release,
           # which then dispatches build.yml for the new tag.
